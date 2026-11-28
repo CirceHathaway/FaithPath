@@ -8,11 +8,22 @@ import { getReadingHistory, formatHistoryTime } from '../utils/readingHistory';
 import './Home.css';
 
 const DAILY_VERSES_CACHE_KEY = 'daily_verses_offline_cache';
+const DAILY_BG_SELECTION_KEY = 'fp_daily_bg_selection';
 const INSTALL_MODAL_DISMISSED_KEY = 'fp_install_modal_dismissed';
 
-const backgroundImages = [
-  'url("https://images.unsplash.com/photo-1504052434569-70ad5836ab65?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&q=80")',
-  'url("https://images.unsplash.com/photo-1448375240586-882707db888b?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&q=80")'
+const BACKGROUND_IMAGES = [
+  'url("https://images.unsplash.com/photo-1504052434569-70ad5836ab65?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1519681393784-d120267933ba?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1506744038136-46273834b3fb?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1507525428034-b723cf961d3e?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1441974231531-c6227db76b6e?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1475924156734-496f6cac6ec1?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1534447677768-be436bb09401?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1469474968028-56623f02e42e?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")',
+  'url("https://images.unsplash.com/photo-1433086966358-54859d0ed716?ixlib=rb-4.0.3&auto=format&fit=crop&w=1080&q=85")'
 ];
 
 const FALLBACK_VERSES = [
@@ -26,6 +37,15 @@ const FALLBACK_VERSES = [
   }
 ];
 
+const isDesktopEnvironment = () => {
+  if (typeof window === 'undefined') return false;
+  const isWideViewport = window.innerWidth >= 1024;
+  const isMouseDesktop =
+    window.matchMedia('(hover: hover) and (pointer: fine)').matches &&
+    (navigator.maxTouchPoints || 0) === 0;
+  return isWideViewport || isMouseDesktop;
+};
+
 const getInitialVerses = () => {
   try {
     const cached = JSON.parse(localStorage.getItem(DAILY_VERSES_CACHE_KEY));
@@ -36,6 +56,72 @@ const getInitialVerses = () => {
     // Si el caché falla, usa los versículos de respaldo
   }
   return FALLBACK_VERSES;
+};
+
+const getVersesSignature = (versesList) =>
+  JSON.stringify(
+    (versesList || []).map((v) => ({
+      text: (v.text || '').trim(),
+      ref: (v.ref || v.verseRef || '').trim()
+    }))
+  );
+
+const pickRandomBackgroundIndices = (count, excludeIndices = []) => {
+  const total = BACKGROUND_IMAGES.length;
+  const allIndices = Array.from({ length: total }, (_, i) => i);
+  const filtered = allIndices.filter((i) => !excludeIndices.includes(i));
+  const pool = filtered.length >= count ? filtered : allIndices;
+
+  // Mezcla Fisher-Yates
+  const shuffled = [...pool];
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  const chosen = [];
+  for (let i = 0; i < count; i += 1) {
+    chosen.push(shuffled[i % shuffled.length]);
+  }
+  return chosen;
+};
+
+const getOrAssignDailyBackgrounds = (versesList) => {
+  const count = Math.max(1, (versesList || []).length);
+  const signature = getVersesSignature(versesList);
+
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(DAILY_BG_SELECTION_KEY));
+  } catch {
+    saved = null;
+  }
+
+  // Si ya hay fondos asignados para este mismo versículo diario, los mantiene
+  if (
+    saved &&
+    saved.signature === signature &&
+    Array.isArray(saved.indices) &&
+    saved.indices.length >= count &&
+    saved.indices.every((idx) => Number.isInteger(idx) && idx >= 0 && idx < BACKGROUND_IMAGES.length)
+  ) {
+    return saved.indices.slice(0, count);
+  }
+
+  // Nuevo versículo diario: elige fondos aleatorios distintos a los anteriores
+  const previousIndices = Array.isArray(saved?.indices) ? saved.indices : [];
+  const nextIndices = pickRandomBackgroundIndices(count, previousIndices);
+
+  try {
+    localStorage.setItem(
+      DAILY_BG_SELECTION_KEY,
+      JSON.stringify({ signature, indices: nextIndices })
+    );
+  } catch {
+    // Ignora si localStorage no está disponible
+  }
+
+  return nextIndices;
 };
 
 const extractVerseMeta = (verse) => {
@@ -71,10 +157,13 @@ export default function Home({
   onGoToInstall
 }) {
   const [verses, setVerses] = useState(getInitialVerses);
+  const [bgIndices, setBgIndices] = useState(() =>
+    getOrAssignDailyBackgrounds(getInitialVerses())
+  );
   const [activeIndex, setActiveIndex] = useState(0);
   const [toastMsg, setToastMsg] = useState('');
 
-  // Modal de invitación a instalar la app
+  // Modal de invitación a instalar la app (solo móvil/tablet)
   const [installModalOpen, setInstallModalOpen] = useState(false);
 
   // Modal de imagen del versículo diario
@@ -103,9 +192,9 @@ export default function Home({
     }
   }, []);
 
-  // Muestra el modal al entrar a Inicio si la app no está instalada
+  // Muestra el modal al entrar a Inicio solo en móvil/tablet si la app no está instalada
   useEffect(() => {
-    if (isAppInstalled) {
+    if (isAppInstalled || isDesktopEnvironment()) {
       setInstallModalOpen(false);
       return;
     }
@@ -120,10 +209,22 @@ export default function Home({
     if (alreadyDismissed) return;
 
     const timer = setTimeout(() => {
-      setInstallModalOpen(true);
+      if (!isDesktopEnvironment()) {
+        setInstallModalOpen(true);
+      }
     }, 450);
 
-    return () => clearTimeout(timer);
+    const handleResize = () => {
+      if (isDesktopEnvironment()) {
+        setInstallModalOpen(false);
+      }
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', handleResize);
+    };
   }, [isAppInstalled]);
 
   const closeImageModalState = () => {
@@ -185,6 +286,7 @@ export default function Home({
           const data = snap.data();
           if (Array.isArray(data.verses) && data.verses.length > 0) {
             setVerses(data.verses);
+            setBgIndices(getOrAssignDailyBackgrounds(data.verses));
             localStorage.setItem(DAILY_VERSES_CACHE_KEY, JSON.stringify(data.verses));
           }
         }
@@ -361,14 +463,19 @@ export default function Home({
 
   return (
     <div className="home-container">
-      <div
-        className="home-background"
-        style={{ backgroundImage: backgroundImages[0], opacity: activeIndex === 0 ? 1 : 0 }}
-      />
-      <div
-        className="home-background"
-        style={{ backgroundImage: backgroundImages[1], opacity: activeIndex === 1 ? 1 : 0 }}
-      />
+      {verses.map((_, idx) => {
+        const bgIdx = bgIndices[idx] ?? idx % BACKGROUND_IMAGES.length;
+        return (
+          <div
+            key={`bg-layer-${idx}-${bgIdx}`}
+            className="home-background"
+            style={{
+              backgroundImage: BACKGROUND_IMAGES[bgIdx],
+              opacity: activeIndex === idx ? 1 : 0
+            }}
+          />
+        );
+      })}
 
       {/* Columna principal: separa título y versículo para evitar superposiciones */}
       <div className="home-foreground">
@@ -484,8 +591,8 @@ export default function Home({
         </div>
       </div>
 
-      {/* Modal de invitación a instalar la app */}
-      {installModalOpen && !isAppInstalled && (
+      {/* Modal de invitación a instalar la app (solo móvil/tablet) */}
+      {installModalOpen && !isAppInstalled && !isDesktopEnvironment() && (
         <div className="home-image-modal-backdrop">
           <div className="home-image-modal-box home-install-prompt-box">
             <div className="home-install-prompt-top">
