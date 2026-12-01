@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, forwardRef, useImperativeHandle } from 'react';
-import { useBible } from '../context/BibleContext';
+import { useBible, PLAYLIST_COLORS } from '../context/BibleContext';
 import './Bible.css';
 import { rv1960 } from '../data/rv1960';
 import { rvc } from '../data/rvc';
@@ -17,7 +17,18 @@ const bibleDataMap = {
 const APP_SHARE_URL = 'https://faith-path.netlify.app';
 
 const Bible = forwardRef(({ setIsReadingMode }, ref) => {
-  const { activeVersion, setActiveVersion, isListViewGlobal, setIsListViewGlobal, highlightedVerses, setHighlightedVerses } = useBible();
+  const {
+    activeVersion,
+    setActiveVersion,
+    isListViewGlobal,
+    setIsListViewGlobal,
+    highlightedVerses,
+    setHighlightedVerses,
+    unhighlightVerses,
+    playlists,
+    createPlaylist,
+    toggleVersesInPlaylist
+  } = useBible();
 
   const [view, setView] = useState('libros');
   const [activeBookIndex, setActiveBookIndex] = useState(0);
@@ -33,6 +44,13 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
 
   const [selectedVerses, setSelectedVerses] = useState([]);
 
+  // Notificación flotante y panel estilo Spotify para agregar versículos a playlists
+  const [highlightToast, setHighlightToast] = useState(null);
+  const [playlistSheetTarget, setPlaylistSheetTarget] = useState(null);
+  const [isCreatingPlaylist, setIsCreatingPlaylist] = useState(false);
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [newPlaylistColor, setNewPlaylistColor] = useState(PLAYLIST_COLORS[0].hex);
+
   // Estado del modal de compartir versículo como imagen
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [generatingImage, setGeneratingImage] = useState(false);
@@ -43,8 +61,8 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
   const [parallelVersion, setParallelVersion] = useState('Desactivado');
 
   // Estados de transición entre Antiguo y Nuevo Testamento en modo cartas
-  const [testamentAnim, setTestamentAnim] = useState(null); // 'to-nt-out' | 'to-nt-in' | 'to-at-out' | 'to-at-in' | null
-  const [pendingTestament, setPendingTestament] = useState(null); // 'AT' | 'NT' | null
+  const [testamentAnim, setTestamentAnim] = useState(null);
+  const [pendingTestament, setPendingTestament] = useState(null);
 
   const scrollRef = useRef(null);
   const readingContainerRef = useRef(null);
@@ -52,6 +70,7 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
   const touchStartY = useRef(null);
   const isJumpingTestamentRef = useRef(false);
   const testamentTimersRef = useRef([]);
+  const toastTimerRef = useRef(null);
 
   // Ref auxiliar para mantener sincronizado el resize sin interrumpir la inercia del scroll
   const activeIndicesRef = useRef({ book: 0, chapter: 0 });
@@ -68,9 +87,17 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
     testamentTimersRef.current = [];
   };
 
+  const clearToastTimer = () => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  };
+
   useEffect(() => {
     return () => {
       clearTestamentTimers();
+      clearToastTimer();
     };
   }, []);
 
@@ -89,6 +116,8 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
   useEffect(() => {
     if (view !== 'lectura') {
       setParallelVersion('Desactivado');
+      setHighlightToast(null);
+      setPlaylistSheetTarget(null);
     }
   }, [view]);
 
@@ -120,9 +149,12 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
   useImperativeHandle(ref, () => ({
     reset: () => {
       clearTestamentTimers();
+      clearToastTimer();
       isJumpingTestamentRef.current = false;
       setTestamentAnim(null);
       setPendingTestament(null);
+      setHighlightToast(null);
+      setPlaylistSheetTarget(null);
       setView('libros');
       setActiveBookIndex(0);
       setActiveChapterIndex(0);
@@ -132,12 +164,15 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
     },
     jumpToReading: (version, bookId, chapterId, verseId = null) => {
       clearTestamentTimers();
+      clearToastTimer();
       isJumpingTestamentRef.current = false;
       setTestamentAnim(null);
       setPendingTestament(null);
+      setHighlightToast(null);
+      setPlaylistSheetTarget(null);
       setActiveVersion(version);
       const bibleToSearch = bibleDataMap[version] || rv1960;
-      const bIndex = bibleToSearch.books.findIndex(b => b.id === bookId);
+      const bIndex = bibleToSearch.books.findIndex((b) => b.id === bookId);
       if (bIndex >= 0) setActiveBookIndex(bIndex);
 
       setActiveChapterIndex(chapterId - 1);
@@ -208,15 +243,26 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
     setVerseImageData(null);
   };
 
+  const handleClosePlaylistSheet = () => {
+    setPlaylistSheetTarget(null);
+    setIsCreatingPlaylist(false);
+    setNewPlaylistName('');
+  };
+
   // Manejo del botón/gesto "Atrás" dentro de Biblia
   const bibleNavDepth =
     (view === 'capitulos' ? 1 : view === 'lectura' ? 2 : 0) +
     (isListViewGlobal && listViewBookSelected ? 1 : 0) +
     (isMenuOpen ? 1 : 0) +
     (imageModalOpen ? 1 : 0) +
+    (playlistSheetTarget ? 1 : 0) +
     (selectedVerses.length > 0 ? 1 : 0);
 
   useBackHandler(() => {
+    if (playlistSheetTarget) {
+      handleClosePlaylistSheet();
+      return true;
+    }
     if (imageModalOpen) {
       handleCloseImageModal();
       return true;
@@ -413,7 +459,9 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
     }
   };
 
-  const handleReadingScroll = (e) => { setIsScrolled(e.target.scrollTop > 35); };
+  const handleReadingScroll = (e) => {
+    setIsScrolled(e.target.scrollTop > 35);
+  };
 
   const handleTouchStart = (e) => {
     touchStartX.current = e.touches[0].clientX;
@@ -445,31 +493,120 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
     touchStartY.current = null;
   };
 
-  const toggleSelection = (verseNumber) => { setSelectedVerses(prev => prev.includes(verseNumber) ? prev.filter(v => v !== verseNumber) : [...prev, verseNumber]); };
-  const handleContextMenu = (e, verseNumber) => { e.preventDefault(); if (!selectedVerses.includes(verseNumber)) toggleSelection(verseNumber); };
-  const handleVerseClick = (verseNumber) => { if (selectedVerses.length > 0) toggleSelection(verseNumber); };
+  const toggleSelection = (verseNumber) => {
+    setSelectedVerses((prev) =>
+      prev.includes(verseNumber) ? prev.filter((v) => v !== verseNumber) : [...prev, verseNumber]
+    );
+  };
+  const handleContextMenu = (e, verseNumber) => {
+    e.preventDefault();
+    if (!selectedVerses.includes(verseNumber)) toggleSelection(verseNumber);
+  };
+  const handleVerseClick = (verseNumber) => {
+    if (selectedVerses.length > 0) toggleSelection(verseNumber);
+  };
+
+  const showSavedToast = (verseIds, verseNumbers) => {
+    const sortedNums = [...verseNumbers].sort((a, b) => a - b);
+    const label = `${activeBook.name} ${activeChapter.id}:${formatVerseRanges(sortedNums)}`;
+
+    clearToastTimer();
+    setHighlightToast({ verseIds, label });
+    toastTimerRef.current = setTimeout(() => {
+      setHighlightToast(null);
+    }, 5500);
+  };
 
   const handleHighlight = () => {
-    const newHighlights = selectedVerses.map(v => `${activeVersion}-${activeBook.id}-${activeChapter.id}-${v}`);
+    const sortedSelected = [...selectedVerses].sort((a, b) => a - b);
+    const items = sortedSelected.map((v) => ({
+      vNum: v,
+      id: `${activeVersion}-${activeBook.id}-${activeChapter.id}-${v}`
+    }));
 
-    setHighlightedVerses(prev => {
-      let updatedHighlights = [...prev];
-      newHighlights.forEach(highlightItem => {
-        if (updatedHighlights.includes(highlightItem)) {
-          updatedHighlights = updatedHighlights.filter(item => item !== highlightItem);
-        } else {
-          updatedHighlights.push(highlightItem);
-        }
-      });
-      return updatedHighlights;
+    const toAdd = [];
+    const toRemove = [];
+
+    items.forEach(({ vNum, id }) => {
+      const alreadyHighlighted =
+        highlightedVerses.includes(id) || playlists.some((pl) => pl.verseIds.includes(id));
+
+      if (alreadyHighlighted) {
+        toRemove.push(id);
+      } else {
+        toAdd.push({ vNum, id });
+      }
     });
 
+    if (toRemove.length > 0) {
+      unhighlightVerses(toRemove);
+    }
+
+    if (toAdd.length > 0) {
+      setHighlightedVerses((prev) =>
+        Array.from(new Set([...prev, ...toAdd.map((item) => item.id)]))
+      );
+    }
+
     setSelectedVerses([]);
+
+    if (toAdd.length > 0) {
+      showSavedToast(
+        toAdd.map((item) => item.id),
+        toAdd.map((item) => item.vNum)
+      );
+    } else {
+      clearToastTimer();
+      setHighlightToast(null);
+    }
+  };
+
+  // Abre el selector estilo Spotify directo desde la toolbar o desde el snackbar
+  const handleOpenPlaylistPickerFromSelection = () => {
+    if (selectedVerses.length === 0) return;
+    const sortedNums = [...selectedVerses].sort((a, b) => a - b);
+    const verseIds = sortedNums.map(
+      (v) => `${activeVersion}-${activeBook.id}-${activeChapter.id}-${v}`
+    );
+    const label = `${activeBook.name} ${activeChapter.id}:${formatVerseRanges(sortedNums)}`;
+
+    setSelectedVerses([]);
+    clearToastTimer();
+    setHighlightToast(null);
+    setNewPlaylistColor(isNewTestament ? '#4ade80' : '#cf666d');
+    setIsCreatingPlaylist(playlists.length === 0);
+    setPlaylistSheetTarget({ verseIds, label });
+  };
+
+  const handleOpenPlaylistPickerFromToast = () => {
+    if (!highlightToast) return;
+    const target = { ...highlightToast };
+    clearToastTimer();
+    setHighlightToast(null);
+    setNewPlaylistColor(isNewTestament ? '#4ade80' : '#cf666d');
+    setIsCreatingPlaylist(playlists.length === 0);
+    setPlaylistSheetTarget(target);
+  };
+
+  const handleCreatePlaylistAndAdd = (e) => {
+    e.preventDefault();
+    if (!newPlaylistName.trim() || !playlistSheetTarget) return;
+
+    createPlaylist({
+      name: newPlaylistName,
+      color: newPlaylistColor,
+      initialVerseIds: playlistSheetTarget.verseIds
+    });
+
+    setNewPlaylistName('');
+    setIsCreatingPlaylist(false);
   };
 
   const getSelectedText = () => {
     const sortedVerses = [...selectedVerses].sort((a, b) => a - b);
-    const textLines = sortedVerses.map(vNum => `${vNum}. ${activeChapter.verses.find(v => v.number === vNum).text}`).join('\n');
+    const textLines = sortedVerses
+      .map((vNum) => `${vNum}. ${activeChapter.verses.find((v) => v.number === vNum).text}`)
+      .join('\n');
     return `${activeBook.name} ${activeChapter.id} (${activeVersion})\n${textLines}`;
   };
 
@@ -483,13 +620,15 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
   const handleShare = () => {
     const shareText = getShareText();
     if (navigator.share) {
-      navigator.share({
-        title: `${activeBook.name} ${activeChapter.id}`,
-        text: shareText
-      }).catch(console.error);
+      navigator
+        .share({
+          title: `${activeBook.name} ${activeChapter.id}`,
+          text: shareText
+        })
+        .catch(console.error);
     } else {
       navigator.clipboard.writeText(shareText);
-      alert("Copiado.");
+      alert('Copiado.');
     }
     setSelectedVerses([]);
   };
@@ -506,8 +645,11 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
 
     const rangeStr = formatVerseRanges(sortedVerses);
     const reference = `${activeBook.name} ${activeChapter.id}:${rangeStr}`;
-    const safeFileName = `FaithPath-${activeBook.name}-${activeChapter.id}-${rangeStr}`
-      .replace(/[^a-zA-Z0-9_-]/g, '_') + '.png';
+    const safeFileName =
+      `FaithPath-${activeBook.name}-${activeChapter.id}-${rangeStr}`.replace(
+        /[^a-zA-Z0-9_-]/g,
+        '_'
+      ) + '.png';
 
     setSelectedVerses([]);
     setImageFeedback('');
@@ -584,16 +726,16 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
     if (parallelVersion === 'Desactivado') return null;
     const parallelData = bibleDataMap[parallelVersion];
     if (!parallelData) return null;
-    const pBook = parallelData.books.find(b => b.name === activeBook.name);
-    if (!pBook) return "Libro no encontrado en esta versión";
-    const pChapter = pBook.chapters.find(c => c.chapterNumber === activeChapter.id);
-    if (!pChapter) return "Capítulo no encontrado en esta versión";
-    const pVerse = pChapter.verses.find(v => v.number === verseNumber);
-    if (!pVerse) return "Versículo no encontrado en esta versión";
+    const pBook = parallelData.books.find((b) => b.name === activeBook.name);
+    if (!pBook) return 'Libro no encontrado en esta versión';
+    const pChapter = pBook.chapters.find((c) => c.chapterNumber === activeChapter.id);
+    if (!pChapter) return 'Capítulo no encontrado en esta versión';
+    const pVerse = pChapter.verses.find((v) => v.number === verseNumber);
+    if (!pVerse) return 'Versículo no encontrado en esta versión';
     return pVerse.text;
   };
 
-  const parallelOptions = Object.keys(bibleDataMap).filter(key => key !== activeVersion);
+  const parallelOptions = Object.keys(bibleDataMap).filter((key) => key !== activeVersion);
 
   const renderListView = () => {
     if (listViewBookSelected) {
@@ -604,7 +746,9 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
           className={`list-view-container ${isNTList ? 'list-theme-nt' : ''}`}
         >
           <div className="list-chapter-header" onClick={() => setListViewBookSelected(null)}>
-            <h2 className="list-book-name">{listViewBookSelected.name} <span className="arrow-down">˅</span></h2>
+            <h2 className="list-book-name">
+              {listViewBookSelected.name} <span className="arrow-down">˅</span>
+            </h2>
             <p className="list-book-desc">{listViewBookSelected.desc}</p>
           </div>
           <div className="chapter-grid">
@@ -613,7 +757,7 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
                 key={i}
                 className="chapter-grid-btn"
                 onClick={() => {
-                  const realIndex = books.findIndex(b => b.id === listViewBookSelected.id);
+                  const realIndex = books.findIndex((b) => b.id === listViewBookSelected.id);
                   setActiveBookIndex(realIndex);
                   setActiveChapterIndex(i);
                   setLastListViewBook(listViewBookSelected);
@@ -634,13 +778,17 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
     let currentTestament = '';
     let currentType = '';
 
-    const filteredBooks = books.filter(book =>
+    const filteredBooks = books.filter((book) =>
       book.name.toLowerCase().includes(searchQuery.toLowerCase())
     );
 
     if (filteredBooks.length === 0) {
       return (
-        <div key="list-empty" className="list-view-container" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#666' }}>
+        <div
+          key="list-empty"
+          className="list-view-container"
+          style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#666' }}
+        >
           <p>No se encontraron libros.</p>
         </div>
       );
@@ -655,11 +803,19 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
 
           if (searchQuery.trim().length === 0) {
             if (book.testament !== currentTestament) {
-              elements.push(<h2 key={`test-${book.testament}`} className={`list-testament-title ${headerColorClass}`}>{book.testament}</h2>);
+              elements.push(
+                <h2 key={`test-${book.testament}`} className={`list-testament-title ${headerColorClass}`}>
+                  {book.testament}
+                </h2>
+              );
               currentTestament = book.testament;
             }
             if (book.type !== currentType) {
-              elements.push(<h3 key={`type-${book.type}`} className={`list-type-title ${headerColorClass}`}>{book.type}</h3>);
+              elements.push(
+                <h3 key={`type-${book.type}`} className={`list-type-title ${headerColorClass}`}>
+                  {book.type}
+                </h3>
+              );
               currentType = book.type;
             }
           }
@@ -686,15 +842,25 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
   };
 
   if (view === 'lectura') {
+    const isInDefaultSave = playlistSheetTarget
+      ? playlistSheetTarget.verseIds.every((id) => highlightedVerses.includes(id))
+      : false;
+
     return (
       <div className={`reading-view ${isNewTestament ? 'theme-nt' : ''}`}>
         <div className={`reading-header ${isScrolled ? 'scrolled' : ''}`}>
           <div className="reading-header-text">
             <p className="reading-book-desc">{activeBook.desc}</p>
-            <h2 className="reading-title">{activeBook.name} <span className="chapter-number">{activeChapter.id}</span></h2>
+            <h2 className="reading-title">
+              {activeBook.name} <span className="chapter-number">{activeChapter.id}</span>
+            </h2>
           </div>
           <button className="options-btn" onClick={() => setIsMenuOpen(!isMenuOpen)}>
-            <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" strokeWidth="2" fill="none"><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg>
+            <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" strokeWidth="2" fill="none">
+              <circle cx="12" cy="12" r="1"></circle>
+              <circle cx="12" cy="5" r="1"></circle>
+              <circle cx="12" cy="19" r="1"></circle>
+            </svg>
           </button>
         </div>
 
@@ -705,21 +871,50 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
               <div className="menu-row font-size-row">
                 <span className="font-icon">Tt</span>
                 <div className="font-controls">
-                  <button className="font-btn" onClick={() => setFontSizeOffset(Math.max(50, fontSizeOffset - 10))}>-</button>
+                  <button className="font-btn" onClick={() => setFontSizeOffset(Math.max(50, fontSizeOffset - 10))}>
+                    -
+                  </button>
                   <span className="font-percentage">{fontSizeOffset}%</span>
-                  <button className="font-btn" onClick={() => setFontSizeOffset(Math.min(200, fontSizeOffset + 10))}>+</button>
+                  <button className="font-btn" onClick={() => setFontSizeOffset(Math.min(200, fontSizeOffset + 10))}>
+                    +
+                  </button>
                 </div>
               </div>
-              <div className="menu-select-container"><select className="menu-select"><option>Sin serifa</option><option>Con serifa</option></select><span className="menu-select-arrow">˅</span></div>
-              <div className="menu-section-title"><span className="menu-icon">文A</span> Versiones <span className="menu-arrow-right">›</span></div>
-              <div className="menu-select-container"><select className="menu-select" value={activeVersion} onChange={(e) => setActiveVersion(e.target.value)}><option value="RVR1960">Reina Valera 1960</option><option value="RVC">Reina Valera Contemporánea</option><option value="NVI">Nueva Versión Internacional</option></select><span className="menu-select-arrow">˅</span></div>
-              <div className="menu-section-title"><span className="menu-icon">📄</span> Elegir versión paralela</div>
               <div className="menu-select-container">
-                <select className="menu-select" value={parallelVersion} onChange={(e) => setParallelVersion(e.target.value)}>
+                <select className="menu-select">
+                  <option>Sin serifa</option>
+                  <option>Con serifa</option>
+                </select>
+                <span className="menu-select-arrow">˅</span>
+              </div>
+              <div className="menu-section-title">
+                <span className="menu-icon">文A</span> Versiones <span className="menu-arrow-right">›</span>
+              </div>
+              <div className="menu-select-container">
+                <select className="menu-select" value={activeVersion} onChange={(e) => setActiveVersion(e.target.value)}>
+                  <option value="RVR1960">Reina Valera 1960</option>
+                  <option value="RVC">Reina Valera Contemporánea</option>
+                  <option value="NVI">Nueva Versión Internacional</option>
+                </select>
+                <span className="menu-select-arrow">˅</span>
+              </div>
+              <div className="menu-section-title">
+                <span className="menu-icon">📄</span> Elegir versión paralela
+              </div>
+              <div className="menu-select-container">
+                <select
+                  className="menu-select"
+                  value={parallelVersion}
+                  onChange={(e) => setParallelVersion(e.target.value)}
+                >
                   <option value="Desactivado">Desactivado</option>
-                  {parallelOptions.map(opt => (
+                  {parallelOptions.map((opt) => (
                     <option key={opt} value={opt}>
-                      {opt === 'RVR1960' ? 'Reina Valera 1960' : opt === 'RVC' ? 'Reina Valera Contemporánea' : 'Nueva Versión Internacional'}
+                      {opt === 'RVR1960'
+                        ? 'Reina Valera 1960'
+                        : opt === 'RVC'
+                        ? 'Reina Valera Contemporánea'
+                        : 'Nueva Versión Internacional'}
                     </option>
                   ))}
                 </select>
@@ -737,17 +932,30 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
         >
-          <div className="summary-toggle" onClick={() => setIsSummaryOpen(!isSummaryOpen)}>{activeBook.name} {activeChapter.id} resumen {isSummaryOpen ? '∧' : '∨'}</div>
-          {isSummaryOpen && <div className="summary-box"><p>{activeChapter.summary}</p></div>}
+          <div className="summary-toggle" onClick={() => setIsSummaryOpen(!isSummaryOpen)}>
+            {activeBook.name} {activeChapter.id} resumen {isSummaryOpen ? '∧' : '∨'}
+          </div>
+          {isSummaryOpen && (
+            <div className="summary-box">
+              <p>{activeChapter.summary}</p>
+            </div>
+          )}
           <div className="verses-list" style={{ fontSize: `${(fontSizeOffset / 100) * 19}px` }}>
             {activeChapter.verses.map((v) => {
+              const verseKey = `${activeVersion}-${activeBook.id}-${activeChapter.id}-${v.number}`;
               const isSelected = selectedVerses.includes(v.number);
-              const isHighlighted = highlightedVerses.includes(`${activeVersion}-${activeBook.id}-${activeChapter.id}-${v.number}`);
+              const isHighlighted =
+                highlightedVerses.includes(verseKey) ||
+                playlists.some((pl) => pl.verseIds.includes(verseKey));
               const parallelText = getParallelVerseText(v.number);
 
               return (
                 <React.Fragment key={v.number}>
-                  {v.title && <h3 className="verse-section-title" style={{ fontSize: `${(fontSizeOffset / 100) * 20}px` }}>{v.title}</h3>}
+                  {v.title && (
+                    <h3 className="verse-section-title" style={{ fontSize: `${(fontSizeOffset / 100) * 20}px` }}>
+                      {v.title}
+                    </h3>
+                  )}
                   <div
                     id={`verse-${v.number}`}
                     className={`verse-line ${isSelected ? 'selected' : ''}`}
@@ -755,7 +963,10 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
                     onClick={() => handleVerseClick(v.number)}
                   >
                     <p className={`verse-main ${isHighlighted ? 'highlighted' : ''}`}>
-                      <strong className="verse-number" style={{ fontSize: `${(fontSizeOffset / 100) * 16}px` }}>{v.number}</strong> {v.text}
+                      <strong className="verse-number" style={{ fontSize: `${(fontSizeOffset / 100) * 16}px` }}>
+                        {v.number}
+                      </strong>{' '}
+                      {v.text}
                     </p>
                     {parallelText && (
                       <p
@@ -776,34 +987,83 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
 
           <div className="chapter-nav-buttons">
             <button className="nav-btn prev-btn" onClick={goToPrevChapter}>
-              <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none"><polyline points="15 18 9 12 15 6"></polyline></svg>
+              <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
               <span>Anterior</span>
             </button>
             <button className="nav-btn next-btn" onClick={goToNextChapter}>
               <span>Siguiente</span>
-              <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none"><polyline points="9 18 15 12 9 6"></polyline></svg>
+              <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
             </button>
           </div>
         </div>
+
+        {/* Snackbar flotante estilo Spotify tras resaltar */}
+        {highlightToast && selectedVerses.length === 0 && (
+          <div className="highlight-snackbar" role="status">
+            <div className="highlight-snackbar-info">
+              <span className="highlight-snackbar-dot"></span>
+              <div className="highlight-snackbar-text">
+                <strong>Guardado en Favoritos</strong>
+                <span>{highlightToast.label}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="highlight-snackbar-btn"
+              onClick={handleOpenPlaylistPickerFromToast}
+            >
+              + Agregar a lista
+            </button>
+          </div>
+        )}
 
         {selectedVerses.length > 0 && (
           <div className="selection-toolbar">
             <span className="selection-count">{selectedVerses.length} sel.</span>
             <div className="selection-actions">
               <button className="action-btn" onClick={handleHighlight}>
-                <svg viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" strokeWidth="2" fill="none"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+                <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none">
+                  <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                </svg>
                 <span>Resaltar</span>
               </button>
+              <button className="action-btn" onClick={handleOpenPlaylistPickerFromSelection}>
+                <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="8" y1="6" x2="21" y2="6" />
+                  <line x1="8" y1="12" x2="21" y2="12" />
+                  <line x1="8" y1="18" x2="15" y2="18" />
+                  <line x1="19" y1="15" x2="19" y2="21" />
+                  <line x1="16" y1="18" x2="22" y2="18" />
+                </svg>
+                <span>Listas</span>
+              </button>
               <button className="action-btn" onClick={handleCopy}>
-                <svg viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" strokeWidth="2" fill="none"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
                 <span>Copiar</span>
               </button>
               <button className="action-btn" onClick={handleCreateVerseImage}>
-                <svg viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                  <circle cx="8.5" cy="8.5" r="1.5" />
+                  <polyline points="21 15 16 10 5 21" />
+                </svg>
                 <span>Imagen</span>
               </button>
               <button className="action-btn" onClick={handleShare}>
-                <svg viewBox="0 0 24 24" width="21" height="21" stroke="currentColor" strokeWidth="2" fill="none"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none">
+                  <circle cx="18" cy="5" r="3" />
+                  <circle cx="6" cy="12" r="3" />
+                  <circle cx="18" cy="19" r="3" />
+                  <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                  <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                </svg>
                 <span>Compartir</span>
               </button>
             </div>
@@ -830,8 +1090,161 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
                 setListViewBookSelected(null);
               }}
             >
-              <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" strokeWidth="2" fill="none"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>
+              <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" strokeWidth="2" fill="none">
+                <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+                <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+              </svg>
             </button>
+          </div>
+        )}
+
+        {/* Panel deslizante estilo Spotify para agregar a Playlists */}
+        {playlistSheetTarget && (
+          <div className="playlist-sheet-backdrop" onClick={handleClosePlaylistSheet}>
+            <div className="playlist-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="playlist-sheet-handle"></div>
+
+              <div className="playlist-sheet-header">
+                <div>
+                  <h3>Guardar en playlist</h3>
+                  <p className="playlist-sheet-ref">{playlistSheetTarget.label}</p>
+                </div>
+                <button
+                  type="button"
+                  className="verse-image-close-btn"
+                  onClick={handleClosePlaylistSheet}
+                  aria-label="Cerrar"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {!isCreatingPlaylist ? (
+                <button
+                  type="button"
+                  className="playlist-new-trigger"
+                  onClick={() => setIsCreatingPlaylist(true)}
+                >
+                  <span className="playlist-new-icon">+</span>
+                  <span>Nueva playlist</span>
+                </button>
+              ) : (
+                <form className="playlist-create-box" onSubmit={handleCreatePlaylistAndAdd}>
+                  <input
+                    type="text"
+                    className="playlist-create-input"
+                    placeholder="Nombre (ej. Promesas, Oración, Paz...)"
+                    value={newPlaylistName}
+                    onChange={(e) => setNewPlaylistName(e.target.value)}
+                    maxLength={42}
+                    autoFocus
+                  />
+                  <div className="playlist-color-row">
+                    {PLAYLIST_COLORS.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className={`playlist-color-swatch ${newPlaylistColor === c.hex ? 'selected' : ''}`}
+                        style={{ backgroundColor: c.hex }}
+                        title={c.label}
+                        onClick={() => setNewPlaylistColor(c.hex)}
+                      />
+                    ))}
+                  </div>
+                  <div className="playlist-create-actions">
+                    <button
+                      type="button"
+                      className="playlist-cancel-btn"
+                      onClick={() => {
+                        setIsCreatingPlaylist(false);
+                        setNewPlaylistName('');
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="playlist-confirm-btn"
+                      disabled={!newPlaylistName.trim()}
+                    >
+                      Crear y agregar
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="playlist-sheet-list">
+                <div className="playlist-row is-default">
+                  <div className="playlist-row-badge default-badge">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                      <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                    </svg>
+                  </div>
+                  <div className="playlist-row-info">
+                    <span className="playlist-row-name">Guardado por defecto</span>
+                    <span className="playlist-row-count">
+                      {isInDefaultSave
+                        ? `${highlightedVerses.length} versículos`
+                        : 'Movido a tu playlist para no repetir'}
+                    </span>
+                  </div>
+                  <span
+                    className={`playlist-toggle-btn ${isInDefaultSave ? 'added' : ''}`}
+                    title={isInDefaultSave ? 'En guardado por defecto' : 'Quitado del guardado por defecto'}
+                  >
+                    {isInDefaultSave ? '✓' : '—'}
+                  </span>
+                </div>
+
+                {playlists.map((pl) => {
+                  const isAdded = playlistSheetTarget.verseIds.every((id) => pl.verseIds.includes(id));
+
+                  return (
+                    <div
+                      key={pl.id}
+                      className="playlist-row"
+                      onClick={() => toggleVersesInPlaylist(pl.id, playlistSheetTarget.verseIds)}
+                    >
+                      <div
+                        className="playlist-row-badge"
+                        style={{
+                          backgroundColor: `${pl.color}24`,
+                          borderColor: `${pl.color}66`,
+                          color: pl.color
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" strokeWidth="2.2" fill="none">
+                          <line x1="8" y1="6" x2="21" y2="6" />
+                          <line x1="8" y1="12" x2="21" y2="12" />
+                          <line x1="8" y1="18" x2="21" y2="18" />
+                          <circle cx="4" cy="6" r="1" fill="currentColor" />
+                          <circle cx="4" cy="12" r="1" fill="currentColor" />
+                          <circle cx="4" cy="18" r="1" fill="currentColor" />
+                        </svg>
+                      </div>
+                      <div className="playlist-row-info">
+                        <span className="playlist-row-name">{pl.name}</span>
+                        <span className="playlist-row-count">
+                          {pl.verseIds.length} {pl.verseIds.length === 1 ? 'versículo' : 'versículos'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`playlist-toggle-btn ${isAdded ? 'added' : ''}`}
+                        style={isAdded ? { backgroundColor: pl.color, borderColor: pl.color } : undefined}
+                        aria-label={isAdded ? `Quitar de ${pl.name}` : `Agregar a ${pl.name}`}
+                      >
+                        {isAdded ? '✓' : '+'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button type="button" className="playlist-done-btn" onClick={handleClosePlaylistSheet}>
+                Listo
+              </button>
+            </div>
           </div>
         )}
 
@@ -904,9 +1317,19 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
       let zIndex = 1;
       let opacity = 0.4;
 
-      if (isActive) { transformStyle = 'scale(1) translateX(0)'; zIndex = 10; opacity = 1; }
-      else if (isPrev) { transformStyle = 'scale(0.9) translateX(40px)'; zIndex = 5; opacity = 0.7; }
-      else if (isNext) { transformStyle = 'scale(0.9) translateX(-40px)'; zIndex = 5; opacity = 0.7; }
+      if (isActive) {
+        transformStyle = 'scale(1) translateX(0)';
+        zIndex = 10;
+        opacity = 1;
+      } else if (isPrev) {
+        transformStyle = 'scale(0.9) translateX(40px)';
+        zIndex = 5;
+        opacity = 0.7;
+      } else if (isNext) {
+        transformStyle = 'scale(0.9) translateX(-40px)';
+        zIndex = 5;
+        opacity = 0.7;
+      }
 
       const isItemNT = item.testament === 'Nuevo Testamento';
       const isBookCard = view === 'libros' || item.isBookHeader;
@@ -921,7 +1344,10 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
 
       return (
         <div key={uniqueKey} className="carousel-item" style={{ zIndex: zIndex }} onClick={() => handleCardClick(index)}>
-          <div className={`carousel-card ${cardTypeClass} ${isActive ? 'cursor-pointer' : ''}`} style={{ transform: transformStyle, opacity: opacity }}>
+          <div
+            className={`carousel-card ${cardTypeClass} ${isActive ? 'cursor-pointer' : ''}`}
+            style={{ transform: transformStyle, opacity: opacity }}
+          >
             {isBookCard ? (
               <>
                 <p className="card-tag">{item.type || 'Libro'}</p>
@@ -932,7 +1358,9 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
             ) : (
               <>
                 <h2 className="card-title chapter-title">{item.title}</h2>
-                <p className="card-desc" style={{ fontStyle: 'italic' }}>{item.desc}</p>
+                <p className="card-desc" style={{ fontStyle: 'italic' }}>
+                  {item.desc}
+                </p>
               </>
             )}
           </div>
@@ -949,7 +1377,10 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
       <div className="search-bar-container">
         <div className="search-bar">
           <span className="search-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#888" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#888" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
           </span>
           <input
             type="text"
@@ -989,9 +1420,7 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
             </div>
           </div>
 
-          {view === 'capitulos' && (
-            <p className="active-subtitle">Selecciona un capítulo para leer</p>
-          )}
+          {view === 'capitulos' && <p className="active-subtitle">Selecciona un capítulo para leer</p>}
         </div>
       )}
 
@@ -1040,8 +1469,26 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
           {!isListViewGlobal && (
             <div className="toggle-switch">
               <div className={`toggle-slider ${view === 'capitulos' ? 'right' : ''}`}></div>
-              <button className={`toggle-btn ${view === 'libros' ? 'active' : ''}`} onClick={() => { setView('libros'); setListViewBookSelected(null); setSearchQuery(''); }}>Libros</button>
-              <button className={`toggle-btn ${view === 'capitulos' ? 'active' : ''}`} onClick={() => { setView('capitulos'); setListViewBookSelected(null); setSearchQuery(''); }}>Capítulos</button>
+              <button
+                className={`toggle-btn ${view === 'libros' ? 'active' : ''}`}
+                onClick={() => {
+                  setView('libros');
+                  setListViewBookSelected(null);
+                  setSearchQuery('');
+                }}
+              >
+                Libros
+              </button>
+              <button
+                className={`toggle-btn ${view === 'capitulos' ? 'active' : ''}`}
+                onClick={() => {
+                  setView('capitulos');
+                  setListViewBookSelected(null);
+                  setSearchQuery('');
+                }}
+              >
+                Capítulos
+              </button>
             </div>
           )}
 
@@ -1051,9 +1498,19 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
             onClick={() => setIsListViewGlobal(!isListViewGlobal)}
           >
             {isListViewGlobal ? (
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line></svg>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="9" y1="3" x2="9" y2="21"></line>
+              </svg>
             ) : (
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="8" y1="6" x2="21" y2="6"></line>
+                <line x1="8" y1="12" x2="21" y2="12"></line>
+                <line x1="8" y1="18" x2="21" y2="18"></line>
+                <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                <line x1="3" y1="18" x2="3.01" y2="18"></line>
+              </svg>
             )}
           </button>
         </div>
