@@ -40,10 +40,16 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [parallelVersion, setParallelVersion] = useState('Desactivado');
 
+  // Estados de transición entre Antiguo y Nuevo Testamento en modo cartas
+  const [testamentAnim, setTestamentAnim] = useState(null); // 'to-nt-out' | 'to-nt-in' | 'to-at-out' | 'to-at-in' | null
+  const [pendingTestament, setPendingTestament] = useState(null); // 'AT' | 'NT' | null
+
   const scrollRef = useRef(null);
   const readingContainerRef = useRef(null);
   const touchStartX = useRef(null);
   const touchStartY = useRef(null);
+  const isJumpingTestamentRef = useRef(false);
+  const testamentTimersRef = useRef([]);
 
   // Ref auxiliar para mantener sincronizado el resize sin interrumpir la inercia del scroll
   const activeIndicesRef = useRef({ book: 0, chapter: 0 });
@@ -53,6 +59,18 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
   const books = currentBibleData.books;
   const activeBook = books[activeBookIndex] || books[0];
   const isNewTestament = activeBook.testament === 'Nuevo Testamento';
+  const isNTVisual = pendingTestament ? pendingTestament === 'NT' : isNewTestament;
+
+  const clearTestamentTimers = () => {
+    testamentTimersRef.current.forEach((id) => clearTimeout(id));
+    testamentTimersRef.current = [];
+  };
+
+  useEffect(() => {
+    return () => {
+      clearTestamentTimers();
+    };
+  }, []);
 
   // Lee el ancho real del slot según el breakpoint (móvil, tablet o PC)
   const getItemWidth = () => {
@@ -99,6 +117,10 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
 
   useImperativeHandle(ref, () => ({
     reset: () => {
+      clearTestamentTimers();
+      isJumpingTestamentRef.current = false;
+      setTestamentAnim(null);
+      setPendingTestament(null);
       setView('libros');
       setActiveBookIndex(0);
       setActiveChapterIndex(0);
@@ -107,6 +129,10 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
       setSearchQuery('');
     },
     jumpToReading: (version, bookId, chapterId, verseId = null) => {
+      clearTestamentTimers();
+      isJumpingTestamentRef.current = false;
+      setTestamentAnim(null);
+      setPendingTestament(null);
       setActiveVersion(version);
       const bibleToSearch = bibleDataMap[version] || rv1960;
       const bIndex = bibleToSearch.books.findIndex(b => b.id === bookId);
@@ -223,8 +249,62 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
     return false;
   }, bibleNavDepth);
 
+  // Cambio animado entre Antiguo Testamento (Génesis) y Nuevo Testamento (Mateo) en modo cartas
+  const handleTestamentSwitch = (targetTestament) => {
+    if (testamentAnim) return;
+
+    const wantsNT = targetTestament === 'NT';
+    if (wantsNT === isNewTestament) {
+      if (view === 'capitulos') {
+        setView('libros');
+      }
+      return;
+    }
+
+    const firstNtIndex = books.findIndex((b) => b.testament === 'Nuevo Testamento');
+    const targetBookIndex = wantsNT ? (firstNtIndex >= 0 ? firstNtIndex : 39) : 0;
+
+    clearTestamentTimers();
+    isJumpingTestamentRef.current = true;
+    setPendingTestament(targetTestament);
+    setTestamentAnim(wantsNT ? 'to-nt-out' : 'to-at-out');
+
+    const t1 = setTimeout(() => {
+      activeIndicesRef.current = { book: targetBookIndex, chapter: 0 };
+      setActiveBookIndex(targetBookIndex);
+      setActiveChapterIndex(0);
+      setView('libros');
+      setListViewBookSelected(null);
+      setSearchQuery('');
+      setPendingTestament(null);
+
+      if (scrollRef.current) {
+        scrollRef.current.style.scrollSnapType = 'none';
+        scrollRef.current.scrollLeft = targetBookIndex * getItemWidth();
+      }
+
+      setTestamentAnim(wantsNT ? 'to-nt-in' : 'to-at-in');
+
+      requestAnimationFrame(() => {
+        if (scrollRef.current) {
+          scrollRef.current.scrollLeft = targetBookIndex * getItemWidth();
+          scrollRef.current.style.scrollSnapType = '';
+        }
+      });
+
+      const t2 = setTimeout(() => {
+        setTestamentAnim(null);
+        isJumpingTestamentRef.current = false;
+      }, 220);
+
+      testamentTimersRef.current.push(t2);
+    }, 160);
+
+    testamentTimersRef.current.push(t1);
+  };
+
   const handleScroll = () => {
-    if (!scrollRef.current || view === 'lectura' || isListViewGlobal) return;
+    if (!scrollRef.current || view === 'lectura' || isListViewGlobal || isJumpingTestamentRef.current) return;
     const scrollPosition = scrollRef.current.scrollLeft;
     const itemWidth = getItemWidth();
     const index = Math.round(scrollPosition / itemWidth);
@@ -845,7 +925,7 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
   const maxCarouselIndex = view === 'libros' ? books.length - 1 : chaptersData.length;
 
   return (
-    <div className={`bible-container ${isNewTestament ? 'theme-nt' : ''}`}>
+    <div className={`bible-container ${isNTVisual ? 'theme-nt' : ''}`}>
       <div className="search-bar-container">
         <div className="search-bar">
           <span className="search-icon">
@@ -862,10 +942,33 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
 
       {!isListViewGlobal && (
         <div className="dynamic-header">
-          <h1 className="active-title">
-            <span className="dot"></span>
-            {view === 'libros' ? activeBook.name : `${activeBook.name} ${chaptersData[activeChapterIndex]?.id || 1}`}
-          </h1>
+          <div className="dynamic-header-row">
+            <h1 className="active-title">
+              <span className="dot"></span>
+              <span className="active-title-text">
+                {view === 'libros' ? activeBook.name : `${activeBook.name} ${chaptersData[activeChapterIndex]?.id || 1}`}
+              </span>
+            </h1>
+
+            <div className="testament-switch" role="group" aria-label="Cambiar entre Antiguo y Nuevo Testamento">
+              <div className={`testament-slider ${isNTVisual ? 'right' : ''}`}></div>
+              <button
+                type="button"
+                className={`testament-btn ${!isNTVisual ? 'active' : ''}`}
+                onClick={() => handleTestamentSwitch('AT')}
+              >
+                AT
+              </button>
+              <button
+                type="button"
+                className={`testament-btn ${isNTVisual ? 'active' : ''}`}
+                onClick={() => handleTestamentSwitch('NT')}
+              >
+                NT
+              </button>
+            </div>
+          </div>
+
           {view === 'capitulos' && (
             <p className="active-subtitle">Selecciona un capítulo para leer</p>
           )}
@@ -888,7 +991,11 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
             </svg>
           </button>
 
-          <div className="carousel-container" ref={scrollRef} onScroll={handleScroll}>
+          <div
+            className={`carousel-container ${testamentAnim ? `testament-${testamentAnim}` : ''}`}
+            ref={scrollRef}
+            onScroll={handleScroll}
+          >
             <div className="carousel-spacer"></div>
             {renderCards()}
             <div className="carousel-spacer"></div>
