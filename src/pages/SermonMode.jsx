@@ -12,7 +12,8 @@ import { db } from '../firebase/config';
 import {
   BIBLE_VERSIONS,
   parseAndFetchVerse,
-  getVerseInVersion
+  getVerseInVersion,
+  getVersesInVersion
 } from '../utils/bibleHelper';
 import {
   sanitizeRichHtml,
@@ -103,6 +104,40 @@ const hasAnyContent = (sermon) => {
   return (sermon.blocks || []).some(
     (b) => hasRichContent(b.content) || b.verseInput?.trim() || b.verseText?.trim()
   );
+};
+
+// Renderiza versículos con superíndice cuando el bloque tiene 2 o más versículos
+const renderSermonVerseContent = (block, version, fallbackText) => {
+  let verses = getVersesInVersion(
+    block.bookId,
+    block.bookName,
+    block.chapterId,
+    block.startVerse,
+    block.endVerse,
+    version
+  );
+
+  if (!verses && (block.verseInput || block.formattedRef)) {
+    const cleanRef = (block.verseInput || block.formattedRef)
+      .replace(/\s*\([^)]+\)\s*$/, '')
+      .trim();
+    const parsed = parseAndFetchVerse(cleanRef, version);
+    if (parsed && Array.isArray(parsed.verses)) {
+      verses = parsed.verses;
+    }
+  }
+
+  if (verses && verses.length > 1) {
+    return verses.map((v, idx) => (
+      <React.Fragment key={v.number}>
+        {idx > 0 && ' '}
+        <sup className="pulpit-verse-sup">{v.number}</sup>
+        {v.text}
+      </React.Fragment>
+    ));
+  }
+
+  return fallbackText;
 };
 
 export default function SermonMode({
@@ -1406,7 +1441,13 @@ export default function SermonMode({
                           {block.verseText && (
                             <div className="editor-verse-preview">
                               <strong>{block.formattedRef}</strong>
-                              <p>“{block.verseText}”</p>
+                              <p>
+                                “{renderSermonVerseContent(
+                                  block,
+                                  block.version || 'RVR1960',
+                                  block.verseText
+                                )}”
+                              </p>
                             </div>
                           )}
                         </div>
@@ -1873,11 +1914,13 @@ export default function SermonMode({
                       setOpenVerseControlId(isControlOpen ? null : block.id)
                     }
                   >
-                    <p className="pulpit-verse-text">“{liveText}”</p>
+                    <p className="pulpit-verse-text">
+                      “{renderSermonVerseContent(block, activeVer, liveText)}”
+                    </p>
                     {parallelText && (
                       <div className="pulpit-parallel-box">
                         <span className="pulpit-parallel-label">{parallelVer}</span>
-                        <p>{parallelText}</p>
+                        <p>{renderSermonVerseContent(block, parallelVer, parallelText)}</p>
                       </div>
                     )}
                   </div>

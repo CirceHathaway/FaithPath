@@ -74,13 +74,16 @@ export function parseAndFetchVerse(verseRef, version = 'RVR1960') {
     return { error: `${book.name} no tiene capítulo ${chapterId}.` };
   }
 
-  const versesText = [];
+  const versesList = [];
   for (let i = startVerse; i <= endVerse; i++) {
     const verseObj = chapter.verses.find((v) => v.number === i);
     if (!verseObj) {
       return { error: `No se encontró el versículo ${i} en ${book.name} ${chapterId}.` };
     }
-    versesText.push(verseObj.text);
+    versesList.push({
+      number: verseObj.number,
+      text: verseObj.text
+    });
   }
 
   const rangeLabel = startVerse === endVerse ? `${startVerse}` : `${startVerse}-${endVerse}`;
@@ -94,12 +97,51 @@ export function parseAndFetchVerse(verseRef, version = 'RVR1960') {
     version,
     verseRef: `${book.name} ${chapterId}:${rangeLabel}`,
     formattedRef: `${book.name} ${chapterId}:${rangeLabel} (${version})`,
-    text: versesText.join(' ')
+    text: versesList.map((v) => v.text).join(' '),
+    verses: versesList
   };
 }
 
-// Obtiene el texto de un bloque versículo ya guardado en cualquier versión (para cambio en vivo o paralelo)
+// Obtiene la lista estructurada [{ number, text }] de un rango de versículos en cualquier versión
+export function getVersesInVersion(bookId, bookName, chapterId, startVerse, endVerse, version = 'RVR1960') {
+  if (!chapterId || !startVerse) return null;
+
+  const bibleData = bibleDataMap[version] || rv1960;
+  let book = bookId ? bibleData.books.find((b) => b.id === bookId) : null;
+
+  if (!book && bookName) {
+    const normalizedTarget = normalizeText(bookName);
+    book = bibleData.books.find((b) => normalizeText(b.name) === normalizedTarget);
+  }
+
+  if (!book) return null;
+
+  const chapter = book.chapters.find((c) => c.chapterNumber === chapterId);
+  if (!chapter) return null;
+
+  const finalEnd = endVerse || startVerse;
+  const versesList = [];
+
+  for (let i = startVerse; i <= finalEnd; i++) {
+    const verseObj = chapter.verses.find((v) => v.number === i);
+    if (verseObj) {
+      versesList.push({
+        number: verseObj.number,
+        text: verseObj.text
+      });
+    }
+  }
+
+  return versesList.length > 0 ? versesList : null;
+}
+
+// Obtiene el texto plano de un bloque versículo ya guardado en cualquier versión (para cambio en vivo o paralelo)
 export function getVerseInVersion(bookId, bookName, chapterId, startVerse, endVerse, version = 'RVR1960') {
+  const versesList = getVersesInVersion(bookId, bookName, chapterId, startVerse, endVerse, version);
+  if (versesList && versesList.length > 0) {
+    return versesList.map((v) => v.text).join(' ');
+  }
+
   const bibleData = bibleDataMap[version] || rv1960;
   let book = bibleData.books.find((b) => b.id === bookId);
 
@@ -113,15 +155,5 @@ export function getVerseInVersion(bookId, bookName, chapterId, startVerse, endVe
   const chapter = book.chapters.find((c) => c.chapterNumber === chapterId);
   if (!chapter) return 'Capítulo no disponible en esta versión.';
 
-  const versesText = [];
-  for (let i = startVerse; i <= (endVerse || startVerse); i++) {
-    const verseObj = chapter.verses.find((v) => v.number === i);
-    if (verseObj) {
-      versesText.push(verseObj.text);
-    }
-  }
-
-  return versesText.length > 0
-    ? versesText.join(' ')
-    : 'Versículo no disponible en esta versión.';
+  return 'Versículo no disponible en esta versión.';
 }

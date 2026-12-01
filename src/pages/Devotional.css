@@ -201,7 +201,7 @@
 .devotional-verse-text {
   font-family: 'Georgia', 'Times New Roman', serif;
   font-size: clamp(18px, 4.6vw, 23px);
-  line-height: 1.6;
+  line-height: 1.65;
   text-align: center;
   color: #dcdcdc;
   background: -webkit-linear-gradient(#fff, #f0cbb3);
@@ -209,6 +209,19 @@
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+
+.devotional-verse-text .verse-sup-num,
+.devo-verse-preview p .verse-sup-num {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: 0.62em;
+  font-weight: 700;
+  color: #E5C07B;
+  -webkit-text-fill-color: #E5C07B;
+  vertical-align: super;
+  line-height: 0;
+  margin-right: 3px;
+  letter-spacing: 0;
 }
 
 .verse-card-icon {

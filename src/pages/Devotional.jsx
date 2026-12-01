@@ -2,7 +2,11 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { collection, doc, getDoc, getDocs, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase/config';
-import { BIBLE_VERSIONS, parseAndFetchVerse } from '../utils/bibleHelper';
+import {
+  BIBLE_VERSIONS,
+  parseAndFetchVerse,
+  getVersesInVersion
+} from '../utils/bibleHelper';
 import { useBackHandler } from '../utils/backNavigation';
 import {
   sanitizeRichHtml,
@@ -130,6 +134,42 @@ const normalizeDevotional = (raw, fallbackDateKey = '') => {
     conclusion: raw.conclusionText || '',
     dateKey: raw.dateKey || fallbackDateKey
   };
+};
+
+// Renderiza un bloque de versículo con superíndices cuando tiene 2 o más versículos
+const renderVerseContent = (block) => {
+  const versionToUse = block.version || 'RVR1960';
+  let verses = getVersesInVersion(
+    block.bookId,
+    block.bookName,
+    block.chapterId,
+    block.startVerse,
+    block.endVerse,
+    versionToUse
+  );
+
+  // Respaldo para bloques antiguos que solo conservaron la cita escrita
+  if (!verses && (block.verseInput || block.formattedRef)) {
+    const cleanRef = (block.verseInput || block.formattedRef)
+      .replace(/\s*\([^)]+\)\s*$/, '')
+      .trim();
+    const parsed = parseAndFetchVerse(cleanRef, versionToUse);
+    if (parsed && Array.isArray(parsed.verses)) {
+      verses = parsed.verses;
+    }
+  }
+
+  if (verses && verses.length > 1) {
+    return verses.map((v, idx) => (
+      <React.Fragment key={v.number}>
+        {idx > 0 && ' '}
+        <sup className="verse-sup-num">{v.number}</sup>
+        {v.text}
+      </React.Fragment>
+    ));
+  }
+
+  return block.verseText;
 };
 
 export default function Devotional({ navigateToBibleReference, initialDateKey = null }) {
@@ -948,7 +988,7 @@ export default function Devotional({ navigateToBibleReference, initialDateKey = 
                           {block.verseText && (
                             <div className="devo-verse-preview">
                               <strong>{block.formattedRef}</strong>
-                              <p>“{block.verseText}”</p>
+                              <p>“{renderVerseContent(block)}”</p>
                             </div>
                           )}
                         </div>
@@ -1140,7 +1180,7 @@ export default function Devotional({ navigateToBibleReference, initialDateKey = 
                     onClick={() => handleVerseBlockClick(block)}
                   >
                     <p className="devotional-verse-ref">{block.formattedRef}</p>
-                    <p className="devotional-verse-text">“{block.verseText}”</p>
+                    <p className="devotional-verse-text">“{renderVerseContent(block)}”</p>
                     {block.bookId && (
                       <div className="verse-card-icon">
                         <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" strokeWidth="2" fill="none">

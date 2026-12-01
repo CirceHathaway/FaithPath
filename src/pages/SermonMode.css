@@ -2321,3 +2321,27 @@
 .pulpit-light .pulpit-title strong {
   color: #000000;
 }
+
+/* Números de versículo en superíndice para rangos (ej: Salmos 5:1-7) */
+.pulpit-verse-sup {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: 0.62em;
+  font-weight: 700;
+  color: #E5C07B;
+  vertical-align: super;
+  line-height: 0;
+  margin-right: 3px;
+  letter-spacing: 0;
+}
+
+.pulpit-parallel-box .pulpit-verse-sup {
+  color: #E06C75;
+}
+
+.pulpit-page.pulpit-light .pulpit-verse-sup {
+  color: #B45309;
+}
+
+.pulpit-page.pulpit-light .pulpit-parallel-box .pulpit-verse-sup {
+  color: #BE123C;
+}
