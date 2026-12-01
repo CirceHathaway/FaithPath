@@ -6,6 +6,7 @@ import { rvc } from '../data/rvc';
 import { nvi } from '../data/nvi'; 
 
 const bibleDataMap = { 'RVR1960': rv1960, 'RVC': rvc, 'NVI': nvi };
+const APP_SHARE_URL = 'https://faith-path.netlify.app';
 
 export default function Favoritos({ navigateToBibleReference }) {
   const { highlightedVerses, removeFavorite } = useBible();
@@ -69,7 +70,6 @@ export default function Favoritos({ navigateToBibleReference }) {
       setActiveOptionsId(null);
       return;
     }
-    // CORRECCIÓN: Agregamos el cuarto parámetro (fav.verseNumber)
     navigateToBibleReference(fav.version, fav.bookId, fav.chapterId, fav.verseNumber);
   };
 
@@ -81,9 +81,12 @@ export default function Favoritos({ navigateToBibleReference }) {
 
   const handleShare = (e, fav) => {
     e.stopPropagation();
-    const textToShare = `${fav.bookName} ${fav.chapterId}:${fav.verseNumber} (${fav.version})\n"${fav.text}"`;
+    const textToShare = `${fav.bookName} ${fav.chapterId}:${fav.verseNumber} (${fav.version})\n"${fav.text}"\n\n${APP_SHARE_URL}`;
     if (navigator.share) {
-      navigator.share({ title: 'Compartir Versículo', text: textToShare }).catch(console.error);
+      navigator.share({
+        title: `${fav.bookName} ${fav.chapterId}:${fav.verseNumber}`,
+        text: textToShare
+      }).catch(console.error);
     } else {
       navigator.clipboard.writeText(textToShare);
       alert("Versículo copiado al portapapeles.");

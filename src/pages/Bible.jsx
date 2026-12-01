@@ -14,6 +14,8 @@ const bibleDataMap = {
   'NVI': nvi
 };
 
+const APP_SHARE_URL = 'https://faith-path.netlify.app';
+
 const Bible = forwardRef(({ setIsReadingMode }, ref) => {
   const { activeVersion, setActiveVersion, isListViewGlobal, setIsListViewGlobal, highlightedVerses, setHighlightedVerses } = useBible();
 
@@ -471,8 +473,26 @@ const Bible = forwardRef(({ setIsReadingMode }, ref) => {
     return `${activeBook.name} ${activeChapter.id} (${activeVersion})\n${textLines}`;
   };
 
-  const handleCopy = () => { navigator.clipboard.writeText(getSelectedText()); setSelectedVerses([]); };
-  const handleShare = () => { if (navigator.share) navigator.share({ title: `${activeBook.name} ${activeChapter.id}`, text: getSelectedText() }).catch(console.error); else { handleCopy(); alert("Copiado."); } setSelectedVerses([]); };
+  const getShareText = () => `${getSelectedText()}\n\n${APP_SHARE_URL}`;
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(getSelectedText());
+    setSelectedVerses([]);
+  };
+
+  const handleShare = () => {
+    const shareText = getShareText();
+    if (navigator.share) {
+      navigator.share({
+        title: `${activeBook.name} ${activeChapter.id}`,
+        text: shareText
+      }).catch(console.error);
+    } else {
+      navigator.clipboard.writeText(shareText);
+      alert("Copiado.");
+    }
+    setSelectedVerses([]);
+  };
 
   // Genera la imagen del versículo seleccionado y abre la vista previa
   const handleCreateVerseImage = async () => {
