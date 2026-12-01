@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useBible, PLAYLIST_COLORS } from '../context/BibleContext';
 import './Favoritos.css';
 import { rv1960 } from '../data/rv1960';
@@ -39,7 +39,10 @@ export default function Favoritos({ navigateToBibleReference }) {
   const [formDesc, setFormDesc] = useState('');
   const [formColor, setFormColor] = useState(PLAYLIST_COLORS[0].hex);
 
-  // Menú de acciones de un versículo (al tocar ⋮ o mantener apretado)
+  // Modal de confirmación para eliminar playlist
+  const [playlistToDelete, setPlaylistToDelete] = useState(null);
+
+  // Menú de acciones de un versículo (al tocar ⋮)
   const [actionVerse, setActionVerse] = useState(null);
   // Bottom sheet estilo Spotify para gestionar playlists de un versículo
   const [playlistPickerVerse, setPlaylistPickerVerse] = useState(null);
@@ -60,8 +63,6 @@ export default function Favoritos({ navigateToBibleReference }) {
   // Modo repaso en tarjetas deslizables
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [reviewIndex, setReviewIndex] = useState(0);
-
-  const pressTimer = useRef(null);
 
   const getVerseDetails = (highlightString) => {
     const parts = highlightString.split('-');
@@ -145,6 +146,7 @@ export default function Favoritos({ navigateToBibleReference }) {
   const navDepth =
     (activeCollectionId ? 1 : 0) +
     (playlistFormModal ? 1 : 0) +
+    (playlistToDelete ? 1 : 0) +
     (actionVerse ? 1 : 0) +
     (playlistPickerVerse ? 1 : 0) +
     (noteModalVerse ? 1 : 0) +
@@ -175,6 +177,10 @@ export default function Favoritos({ navigateToBibleReference }) {
       setActionVerse(null);
       return true;
     }
+    if (playlistToDelete) {
+      setPlaylistToDelete(null);
+      return true;
+    }
     if (playlistFormModal) {
       setPlaylistFormModal(null);
       return true;
@@ -188,18 +194,6 @@ export default function Favoritos({ navigateToBibleReference }) {
     }
     return false;
   }, navDepth);
-
-  // --- LONG PRESS ---
-  const handlePressStart = (fav) => {
-    if (isReorderMode) return;
-    pressTimer.current = setTimeout(() => {
-      setActionVerse(fav);
-    }, 550);
-  };
-
-  const handlePressEnd = () => {
-    if (pressTimer.current) clearTimeout(pressTimer.current);
-  };
 
   // --- FORMULARIO CREAR / EDITAR PLAYLIST ---
   const openCreatePlaylistModal = () => {
@@ -240,13 +234,12 @@ export default function Favoritos({ navigateToBibleReference }) {
     }
   };
 
-  const handleDeleteCurrentPlaylist = () => {
-    if (!activePlaylist) return;
-    if (window.confirm(`¿Eliminar la playlist "${activePlaylist.name}"? Tus versículos seguirán guardados en "Todos los resaltados".`)) {
-      deletePlaylist(activePlaylist.id);
-      setActiveCollectionId(null);
-      setIsReorderMode(false);
-    }
+  const handleConfirmDeletePlaylist = () => {
+    if (!playlistToDelete) return;
+    deletePlaylist(playlistToDelete.id);
+    setPlaylistToDelete(null);
+    setActiveCollectionId(null);
+    setIsReorderMode(false);
   };
 
   // --- COMPARTIR ---
@@ -355,11 +348,6 @@ export default function Favoritos({ navigateToBibleReference }) {
             navigateToBibleReference(fav.version, fav.bookId, fav.chapterId, fav.verseNumber);
           }
         }}
-        onMouseDown={() => handlePressStart(fav)}
-        onMouseUp={handlePressEnd}
-        onMouseLeave={handlePressEnd}
-        onTouchStart={() => handlePressStart(fav)}
-        onTouchEnd={handlePressEnd}
       >
         <div className="fav-card-top">
           <div className="fav-header" style={{ color: isNT ? '#4ade80' : '#cf666d' }}>
@@ -493,7 +481,7 @@ export default function Favoritos({ navigateToBibleReference }) {
                   type="button"
                   className="playlist-icon-action danger"
                   title="Eliminar playlist"
-                  onClick={handleDeleteCurrentPlaylist}
+                  onClick={() => setPlaylistToDelete(activePlaylist)}
                 >
                   <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" strokeWidth="2" fill="none">
                     <polyline points="3 6 5 6 21 6" />
@@ -681,6 +669,48 @@ export default function Favoritos({ navigateToBibleReference }) {
                 {playlistFormModal.mode === 'create' ? 'Crear playlist' : 'Guardar cambios'}
               </button>
             </form>
+          </div>
+        )}
+
+        {/* Modal Confirmar Eliminación de Playlist */}
+        {playlistToDelete && (
+          <div className="fav-modal-backdrop" onClick={() => setPlaylistToDelete(null)}>
+            <div className="fav-modal-box" onClick={(e) => e.stopPropagation()}>
+              <div className="fav-modal-header">
+                <h3>Eliminar playlist</h3>
+                <button
+                  type="button"
+                  className="fav-close-btn"
+                  onClick={() => setPlaylistToDelete(null)}
+                  aria-label="Cerrar"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <p className="fav-confirm-text">
+                ¿Estás seguro de que querés eliminar la playlist{' '}
+                <strong>"{playlistToDelete.name}"</strong>? Tus versículos seguirán guardados en
+                "Todos los resaltados".
+              </p>
+
+              <div className="fav-confirm-actions">
+                <button
+                  type="button"
+                  className="fav-secondary-btn"
+                  onClick={() => setPlaylistToDelete(null)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="fav-danger-submit"
+                  onClick={handleConfirmDeletePlaylist}
+                >
+                  Eliminar
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1127,9 +1157,6 @@ export default function Favoritos({ navigateToBibleReference }) {
           <h1 className="fav-title">Tus Favoritos</h1>
           <p className="fav-subtitle">Tus versículos resaltados y playlists</p>
         </div>
-        <button type="button" className="fav-new-playlist-btn" onClick={openCreatePlaylistModal}>
-          <span>+</span> Nueva lista
-        </button>
       </div>
 
       <div className="fav-scroll-body">

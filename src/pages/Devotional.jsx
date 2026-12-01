@@ -173,6 +173,7 @@ const renderVerseContent = (block) => {
 };
 
 export default function Devotional({ navigateToBibleReference, initialDateKey = null }) {
+  const [todayKey, setTodayKey] = useState(() => formatDateKey(new Date()));
   const [currentDate, setCurrentDate] = useState(
     () => parseLocalDateKey(initialDateKey) || new Date()
   );
@@ -182,6 +183,7 @@ export default function Devotional({ navigateToBibleReference, initialDateKey = 
 
   const [isEditing, setIsEditing] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [authResolved, setAuthResolved] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
 
   // Estado del editor por bloques
@@ -193,9 +195,12 @@ export default function Devotional({ navigateToBibleReference, initialDateKey = 
 
   const toastTimeoutRef = useRef(null);
   const containerRef = useRef(null);
+  const dateKeyRef = useRef(formatDateKey(currentDate));
 
   const dateKey = formatDateKey(currentDate);
+  dateKeyRef.current = dateKey;
   const displayDate = currentDate.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+  const isNextDayDisabled = !isAdmin && dateKey >= todayKey;
 
   const showToast = useCallback((msg) => {
     setToastMsg(msg);
@@ -208,6 +213,35 @@ export default function Devotional({ navigateToBibleReference, initialDateKey = 
       if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     };
   }, []);
+
+  // Actualiza todayKey automáticamente a medianoche (00:00) o al volver a enfocar la app
+  useEffect(() => {
+    const syncTodayKey = () => {
+      const currentKey = formatDateKey(new Date());
+      setTodayKey((prev) => (prev !== currentKey ? currentKey : prev));
+    };
+
+    const now = new Date();
+    const nextMidnight = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+      0,
+      0,
+      1
+    );
+    const msUntilMidnight = Math.max(1000, nextMidnight.getTime() - now.getTime());
+    const midnightTimer = setTimeout(syncTodayKey, msUntilMidnight);
+
+    window.addEventListener('focus', syncTodayKey);
+    document.addEventListener('visibilitychange', syncTodayKey);
+
+    return () => {
+      clearTimeout(midnightTimer);
+      window.removeEventListener('focus', syncTodayKey);
+      document.removeEventListener('visibilitychange', syncTodayKey);
+    };
+  }, [todayKey]);
 
   // Vuelve arriba al cambiar de día o salir de edición
   useEffect(() => {
@@ -229,12 +263,26 @@ export default function Devotional({ navigateToBibleReference, initialDateKey = 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setIsAdmin(!!user);
+      setAuthResolved(true);
+      if (!user) {
+        setIsEditing(false);
+      }
     });
     return () => unsubscribe();
   }, []);
 
-  // Al montar con conexión, sincroniza toda la colección de devocionales para uso offline
+  // Impide que usuarios que no son admin accedan a fechas futuras (p. ej. vía URL compartida o cierre de sesión)
   useEffect(() => {
+    if (!authResolved) return;
+    if (!isAdmin && dateKey > todayKey) {
+      setCurrentDate(parseLocalDateKey(todayKey) || new Date());
+      setIsEditing(false);
+    }
+  }, [authResolved, isAdmin, dateKey, todayKey]);
+
+  // Al montar con conexión, sincroniza la colección de devocionales para uso offline
+  useEffect(() => {
+    if (!authResolved) return;
     let isCancelled = false;
 
     const syncAllDevotionals = async () => {
@@ -243,14 +291,16 @@ export default function Devotional({ navigateToBibleReference, initialDateKey = 
         const synced = readDevotionalsCache();
 
         snapshot.forEach((docSnap) => {
+          if (!isAdmin && docSnap.id > todayKey) return;
           const { updatedAt, ...cleanData } = docSnap.data();
           synced[docSnap.id] = cleanData;
         });
 
         writeDevotionalsCache(synced);
 
-        if (!isCancelled && synced[dateKey]) {
-          setDevotionalData(normalizeDevotional(synced[dateKey], dateKey));
+        const activeKey = dateKeyRef.current;
+        if (!isCancelled && synced[activeKey] && (isAdmin || activeKey <= todayKey)) {
+          setDevotionalData(normalizeDevotional(synced[activeKey], activeKey));
           setLoading(false);
         }
       } catch (error) {
@@ -263,10 +313,22 @@ export default function Devotional({ navigateToBibleReference, initialDateKey = 
     return () => {
       isCancelled = true;
     };
-  }, []);
+  }, [authResolved, isAdmin, todayKey]);
 
   // Carga el devocional de la fecha actual (primero caché local, luego Firestore)
   useEffect(() => {
+    if (dateKey > todayKey) {
+      if (!authResolved) {
+        setLoading(true);
+        return;
+      }
+      if (!isAdmin) {
+        setDevotionalData(null);
+        setLoading(false);
+        return;
+      }
+    }
+
     let isCancelled = false;
 
     const fetchDevotional = async () => {
@@ -319,11 +381,15 @@ export default function Devotional({ navigateToBibleReference, initialDateKey = 
     return () => {
       isCancelled = true;
     };
-  }, [dateKey]);
+  }, [dateKey, todayKey, isAdmin, authResolved]);
 
   const changeDay = (offset) => {
     const newDate = new Date(currentDate);
     newDate.setDate(newDate.getDate() + offset);
+    const nextKey = formatDateKey(newDate);
+    if (!isAdmin && offset > 0 && nextKey > todayKey) {
+      return;
+    }
     setCurrentDate(newDate);
     setIsEditing(false);
   };
@@ -1095,9 +1161,24 @@ export default function Devotional({ navigateToBibleReference, initialDateKey = 
   return (
     <div className="devotional-container" ref={containerRef}>
       <div className="devotional-date-header">
-        <button className="date-nav-btn" onClick={() => changeDay(-1)}>‹</button>
+        <button
+          type="button"
+          className="date-nav-btn"
+          onClick={() => changeDay(-1)}
+          aria-label="Día anterior"
+        >
+          ‹
+        </button>
         <span className="date-display">{displayDate}</span>
-        <button className="date-nav-btn" onClick={() => changeDay(1)}>›</button>
+        <button
+          type="button"
+          className="date-nav-btn"
+          onClick={() => changeDay(1)}
+          disabled={isNextDayDisabled}
+          aria-label="Día siguiente"
+        >
+          ›
+        </button>
       </div>
 
       <p className="devotional-top-label">Devocional de hoy</p>
